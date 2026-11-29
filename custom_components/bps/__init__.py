@@ -440,6 +440,13 @@ def _scanner_slugs_and_readings(hass):
         slugs.add(slug)
         if st.state not in (None, "", "unknown", "unavailable"):
             with_reading.add(slug)
+    # Reading Bermuda directly, BPS turns the distance sensors off, so they
+    # can't be the list of receivers any more.
+    direct = bermuda_source.async_known(hass)
+    if direct is not None:
+        slugs |= direct[1]
+        readings_ = _direct_readings(hass) or {}
+        with_reading |= {rec for recs in readings_.values() for rec in recs}
     return slugs, with_reading
 
 
@@ -2076,6 +2083,12 @@ class BPSReadAPIText(HomeAssistantView):
             allowed = _bermuda_distance_sensor_ids(hass)
             entities = sorted({eid[len("sensor."):].split("_distance_to_")[0] for eid in allowed})
             receivers = sorted({eid.split("_distance_to_", 1)[1] for eid in allowed})
+            # Reading Bermuda directly, its distance sensors are turned off and
+            # have no state: list what Bermuda itself knows as well.
+            direct = bermuda_source.async_known(hass)
+            if direct is not None:
+                entities = sorted(set(entities) | direct[0])
+                receivers = sorted(set(receivers) | direct[1])
         except Exception as e:
             _LOGGER.info(f"Error listing Bermuda distance sensors: {e}")
 
