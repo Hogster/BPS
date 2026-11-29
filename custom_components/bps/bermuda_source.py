@@ -154,6 +154,23 @@ def receiver_ages(snapshot, receiver_names=None) -> dict | None:
     return ages
 
 
+def known(readings_, ages, tracked, receiver_names) -> tuple[set, set]:
+    """Every tracked device and receiver BPS can offer in its pickers.
+
+    With the read API, BPS turns Bermuda's distance sensors off, so the pickers
+    can't list what has a sensor state any more. The receivers come from the
+    registry names (sensors stay registered while off), the receivers heard
+    lately and the receivers in the current readings; the devices from the
+    tracked list and the readings.
+    """
+    readings_ = readings_ or {}
+    devices = set(tracked or []) | set(readings_)
+    receivers = set((receiver_names or {}).values()) | set(ages or {})
+    for per in readings_.values():
+        receivers |= set(per or {})
+    return devices, receivers
+
+
 # --- Home Assistant glue --------------------------------------------------------
 
 def _api():
@@ -258,3 +275,12 @@ def async_tracked(hass) -> list | None:
         if prefix:
             out.add(prefix)
     return sorted(out)
+
+
+def async_known(hass) -> tuple[set, set] | None:
+    """(device prefixes, receiver slugs) straight from Bermuda, or None without the API."""
+    snap = snapshot(hass)
+    if snap is None:
+        return None
+    devs, recs = names(hass)
+    return known(readings(snap, devs, recs), receiver_ages(snap, recs), async_tracked(hass), recs)

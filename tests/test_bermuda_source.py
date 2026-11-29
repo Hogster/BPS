@@ -1,5 +1,5 @@
 """Reading Bermuda's distances through its read API (bermuda_source.py)."""
-from bps.bermuda_source import names_from_registry, readings, receiver_ages
+from bps.bermuda_source import known, names_from_registry, readings, receiver_ages
 
 ENTRIES = [
     ("sensor.eriks_iphone_16_distance_to_nsp_kitchen", "b9be12_7c:00:00:00:00:0a_range"),
@@ -66,3 +66,18 @@ def test_receiver_ages_freshest_per_receiver():
     assert ages["nsp_kitchen"] == 0.2      # heard via the untracked device too
     assert ages["nsp_office"] == 0.5
     assert ages["nsp_garage"] == 3.0
+
+
+def test_known_lists_receivers_without_sensor_states():
+    # Sensors parked: the pickers get receivers from the registry names,
+    # the liveness ages and the readings, devices from tracked + readings.
+    rdg = {"eriks_iphone_16": {"nsp_kitchen": {"distance": 2.0}}}
+    ages = {"sonoff_basicr4": 1.0}
+    names = {"48:e7:29:c6:07:40": "nsp_esthersbedroom"}
+    devices, receivers = known(rdg, ages, ["sofias_iphone_ble"], names)
+    assert devices == {"eriks_iphone_16", "sofias_iphone_ble"}
+    assert receivers == {"nsp_kitchen", "sonoff_basicr4", "nsp_esthersbedroom"}
+
+
+def test_known_handles_nothing():
+    assert known(None, None, None, None) == (set(), set())
