@@ -6176,12 +6176,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         const left = L.target - L.days;
         document.getElementById("lnProgress").innerHTML = !d.history_enabled
             ? `<p class="bps-links-hint">${lnEsc(T("History is turned off (Settings → Features), so BPS is not learning."))}</p>`
-            : `<div><b>${lnEsc(L.ready ? T("Ready") : T("Learning: {} of {} days", L.days, L.target))}</b></div>
+            : `<div><b>${lnEsc(L.ready ? T("Data collected") : T("Collecting: {} of {} days", L.days, L.target))}</b></div>
                <div class="bps-ln-bar"><span style="width:${pct}%"></span></div>
                <p class="bps-links-hint">${lnEsc(L.ready
-                   ? T("{} days with data in the last 60 days. Enough to find routines.", L.days)
-                   : T(left === 1 ? "{} more day with someone at home before BPS suggests routines on its own."
-                       : "{} more days with someone at home before BPS suggests routines on its own.", left))}
+                   ? T("{} days with data in the last 60 days. Routines that BPS finds on its own come in a later version; until then, suggestions learn from your answers.", L.days)
+                   : T(left === 1 ? "{} more day with someone at home before BPS has enough data to find routines on its own (coming in a later version)."
+                       : "{} more days with someone at home before BPS has enough data to find routines on its own (coming in a later version).", left))}
                ${L.first_day ? lnEsc(T("Data since {}.", L.first_day)) : ""}</p>`;
 
         const sBox = document.getElementById("lnSuggestions");

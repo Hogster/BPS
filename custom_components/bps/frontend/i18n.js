@@ -550,11 +550,11 @@
 
         // ---- learned ----
         "Learning": "Inlärning",
-        "Ready": "Redo",
-        "Learning: {} of {} days": "Lär sig: {} av {} dagar",
-        "{} days with data in the last 60 days. Enough to find routines.": "{} dagar med data de senaste 60 dagarna. Det räcker för att hitta rutiner.",
-        "{} more day with someone at home before BPS suggests routines on its own.": "{} dag till med någon hemma innan BPS föreslår rutiner på egen hand.",
-        "{} more days with someone at home before BPS suggests routines on its own.": "{} dagar till med någon hemma innan BPS föreslår rutiner på egen hand.",
+        "Data collected": "Data insamlad",
+        "Collecting: {} of {} days": "Samlar in: {} av {} dagar",
+        "{} days with data in the last 60 days. Routines that BPS finds on its own come in a later version; until then, suggestions learn from your answers.": "{} dagar med data de senaste 60 dagarna. Rutiner som BPS hittar på egen hand kommer i en senare version. Tills dess lär sig förslagen av era svar.",
+        "{} more day with someone at home before BPS has enough data to find routines on its own (coming in a later version).": "{} dag till med någon hemma innan BPS har data nog för att hitta rutiner på egen hand (kommer i en senare version).",
+        "{} more days with someone at home before BPS has enough data to find routines on its own (coming in a later version).": "{} dagar till med någon hemma innan BPS har data nog för att hitta rutiner på egen hand (kommer i en senare version).",
         "Data since {}.": "Data sedan {}.",
         "History is turned off (Settings → Features), so BPS is not learning.": "Historik är avstängt (Inställningar → Funktioner), så BPS lär sig inget.",
         "No suggestions yet.": "Inga förslag ännu.",
@@ -621,7 +621,7 @@
         "The only lights a suggestion for this zone may change": "De enda lampor som ett förslag för den här zonen får ändra",
         "Could not load what BPS has learned. Try again in a moment.": "Kunde inte läsa in vad BPS har lärt sig. Försök igen om en stund.",
         "Nothing yet. Questions, answers and follow-me sessions show up here.": "Inget ännu. Frågor, svar och Följ mig-sessioner visas här.",
-        "BPS learns routines from its local history (Settings → History). It needs 14 days with data, days when someone was home, before it suggests anything on its own. Days away don't count.": "BPS lär sig rutiner från sin lokala historik (Inställningar → Historik). Den behöver 14 dagar med data, dagar då någon var hemma, innan den föreslår något på egen hand. Dagar borta räknas inte.",
+        "BPS collects data from its local history (Settings → History) to find routines on its own in a later version. It needs 14 days with data, days when someone was home; days away don't count. Suggestions already learn from your answers.": "BPS samlar data från sin lokala historik (Inställningar → Historik) för att hitta rutiner på egen hand i en senare version. Den behöver 14 dagar med data, dagar då någon var hemma; dagar borta räknas inte. Förslagen lär sig redan av era svar.",
         "Each suggestion BPS has made, per person: Asks (asks every time), Automatic (said yes 3 times in a row, now just happens, with an Undo button), or Never (said \"Don't ask again\"). Change it here at any time.": "Varje förslag BPS har gjort, per person: Frågar (frågar varje gång), Automatiskt (sa ja 3 gånger i rad, sker nu direkt, med en Ångra-knapp) eller Aldrig (sa ”Fråga inte igen”). Du kan ändra det här när som helst.",
         "The last 30 days of questions, answers, automatic runs and follow-me sessions.": "De senaste 30 dagarnas frågor, svar, automatiska körningar och Följ mig-sessioner.",
         "Floor plans, calibration and settings are managed by a Home Assistant administrator. Here you see what BPS has asked you and learned about you; nobody else's.": "Planritningar, kalibrering och inställningar sköts av en administratör i Home Assistant. Här ser du vad BPS har frågat dig och lärt sig om dig – ingen annans.",
@@ -666,7 +666,7 @@
             + '<p><b>Så läser du siffrorna.</b> Metrarna kommer från en förenklad modell och är i överkant; rangordningen och den relativa förbättringen är det du ska agera på. Kör igen efter att du flyttat eller lagt till en mottagare och kalibrerat om.</p>',
         "notify-help": 'BPS ställer sina frågor som notiser i Home Assistant-appen. En stängd eller missad notis får inte göra att frågan försvinner, så BPS håller också den öppna frågan i <code>sensor.bps_suggestion</code> (läget <code>ask</code> medan en fråga väntar, med <code>title</code> och <code>text</code>). Lägg kortet nedan på sidan ovan: det syns bara medan en fråga är öppen, och knapparna svarar som den person som trycker.',
         "follow-help": 'Varje person får <code>sensor.bps_follow_&lt;person&gt;</code>: <code>available</code> medan musik spelar i zonen personen är i och ingen annan äger den, <code>active</code> medan musiken följer personen, annars <code>off</code>. När musik startar nära någon frågar BPS också i en notis. Kortet nedan visar <b>Följ mig</b> bara för personen det gäller, och bara medan det är tillgängligt, och <b>Sluta följa</b> medan det är aktivt. Knapparna anropar <code>bps.follow_me_start</code> / <code>bps.follow_me_stop</code>, som gäller den som trycker. Personer behöver en användare i Home Assistant och minst en spårare (se Personer nedan); YAML-koden byggs från dina personinställningar, så spara dem först.',
-        "history-help": '<b>Historik</b> <span class="bps-links-hint">Sparar en lokal logg över zonbyten och manuella ändringar av lampor, spelare, rullgardiner och klimat (vem, var, när), för historiken och för att lära sig rutiner. Sparas i <code>bps_data/</code> bara på den här Home Assistant, i 3 månader. Stäng av för att sluta samla in; Följ mig och förslag fortsätter att fungera.</span>',
+        "history-help": '<b>Historik</b> <span class="bps-links-hint">Sparar en lokal logg över zonbyten och manuella ändringar av lampor, spelare, rullgardiner och klimat (vem, var, när), för historiken och för att lära sig rutiner längre fram. Sparas i <code>bps_data/</code> bara på den här Home Assistant, i 3 månader. Stäng av för att sluta samla in; Följ mig och förslag fortsätter att fungera.</span>',
     } };
 
     const SKIP = new Set(["SCRIPT", "STYLE", "CODE", "PRE", "TEXTAREA"]);
