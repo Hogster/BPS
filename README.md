@@ -3,7 +3,7 @@
 
 **See exactly where everyone is in your home: on your own floor plan, in real time.**
 
-![People moving on the floor plan in real time](img/screenshots/bps_tracking.gif)
+![BPS in 48 seconds: people on the floor plan, music that follows you, suggestions that learn, and adding your phone](img/bps-promo.gif)
 
 BPS turns the Bluetooth receivers you may already have (ESPHome proxies, Shelly relays) into an indoor positioning system for Home Assistant. Not just *which room*: the exact spot, the floor, and the zone, for every person and pet.
 
@@ -16,6 +16,10 @@ BPS turns the Bluetooth receivers you may already have (ESPHome proxies, Shelly 
 - **Runs on any 64-bit Home Assistant**, Raspberry Pi and HA Green included. Everything stays local.
 - **A home that reacts.** Persons with several trackers, music that follows you between rooms, and suggestions that ask before changing a room's lights and learn your answers: say yes three times and it just does it.
 - **Easy to set up, honest about accuracy.** Hold your phone against a receiver and BPS finds it among everything Bermuda sees. Mark where you really are and BPS tells you how many metres off it was.
+
+*The real panel, tracking people live:*
+
+![People moving on the floor plan in real time](img/screenshots/bps_tracking.gif)
 
 ## Get started
 1. **Hardware:** at least 3 Bluetooth receivers that hear each spot, and something Bluetooth on each person (phone, watch or tag). See the **[hardware guide](https://github.com/Hogster/BPS/wiki/Hardware)** for what to buy and where to put it.
