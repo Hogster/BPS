@@ -106,6 +106,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         `;
 
     const mapname = document.getElementById('mapname');
+    const renameFloorBtn = document.getElementById('renameFloorBtn');
     const starttrackbtn = document.getElementById('starttrack');
     const stoptrackbtn = document.getElementById('stoptrack');
     const circleControl = document.getElementById('circleControl');
@@ -448,6 +449,69 @@ document.addEventListener('DOMContentLoaded', async () => {
     // A modal with one numeric input. Resolves to the entered number, to null
     // when the value is cleared (empty Save), or to undefined on cancel/Esc.
     // Used for the receiver mount height.
+    // Text prompt: resolves the trimmed text, or undefined on cancel.
+    function bpsPromptText(message, opts = {}) {
+        const { initial = "", placeholder = "", confirmText = "Save", maxLength = 60 } = opts;
+        return new Promise(resolve => {
+            const overlay = document.createElement("div");
+            overlay.className = "bps-modal-overlay";
+            const dialog = document.createElement("div");
+            dialog.className = "bps-modal";
+            const msg = document.createElement("div");
+            msg.className = "bps-modal-msg";
+            msg.textContent = message;
+            const input = document.createElement("input");
+            input.type = "text";
+            input.className = "bps-modal-input";
+            input.maxLength = maxLength;
+            input.placeholder = placeholder;
+            input.value = initial;
+            const row = document.createElement("div");
+            row.className = "bps-modal-actions";
+            const cancelBtn = document.createElement("button");
+            cancelBtn.type = "button";
+            cancelBtn.className = "bps-btn bps-btn-outline";
+            cancelBtn.textContent = "Cancel";
+            const okBtn = document.createElement("button");
+            okBtn.type = "button";
+            okBtn.className = "bps-btn bps-btn-primary";
+            okBtn.textContent = confirmText;
+            row.appendChild(cancelBtn);
+            row.appendChild(okBtn);
+            dialog.appendChild(msg);
+            dialog.appendChild(input);
+            dialog.appendChild(row);
+            overlay.appendChild(dialog);
+            document.body.appendChild(overlay);
+            const openedAt = Date.now();
+            const close = (val) => {
+                overlay.remove();
+                document.removeEventListener("keydown", onKey);
+                resolve(val);
+            };
+            const commit = () => {
+                const v = input.value.trim();
+                if (!v) { input.focus(); return; }
+                close(v);
+            };
+            cancelBtn.addEventListener("click", () => close(undefined));
+            okBtn.addEventListener("click", commit);
+            overlay.addEventListener("click", (e) => {
+                if (e.target === overlay && Date.now() - openedAt > 300) close(undefined);
+            });
+            function onKey(e) {
+                if (e.key === "Escape") close(undefined);
+                else if (e.key === "Enter") {
+                    if (document.activeElement === cancelBtn) close(undefined);
+                    else commit();
+                }
+            }
+            document.addEventListener("keydown", onKey);
+            input.focus();
+            input.select();
+        });
+    }
+
     function bpsPromptNumber(message, opts = {}) {
         const { initial = "", placeholder = "", min = 0, max = 10, confirmText = "Save" } = opts;
         return new Promise(resolve => {
@@ -3651,6 +3715,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const tmpdrawcords = [];
         const iconSize = mapIconSize(); // zoom-compensated while tracking (see mapIconSize)
         deleteButton.remove();
+        if (renameFloorBtn) renameFloorBtn.hidden = true;
         drawGrid();
 
         // Only a placement click (placeReceiver passes world coordinates) may
@@ -3683,6 +3748,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             // Delete Floor lives in the Tools grid, right after Clear Canvas, so
             // the two sit side by side on the bottom row.
             mapbuttondiv.appendChild(deleteButton);
+            // Rename… only for a floor that is saved on the server (a floor
+            // being drawn for the first time is named by just typing).
+            if (renameFloorBtn) renameFloorBtn.hidden = !!new_floor;
 
             if (floor.receivers.length < 3) {
                 trackdiv.style.display = "none";
@@ -4853,6 +4921,47 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (warnings.length) msg += ` Note: ${warnings[0]}`;
         bpsToast(msg);
     }
+
+    // Rename the selected floor (issue #63). The server moves the name
+    // everywhere it is a key: the image file, the layout, calibration and
+    // truth marks. Zones, receivers and calibration stay as they are.
+    if (renameFloorBtn) renameFloorBtn.addEventListener("click", async function () {
+        const oldName = SelMapName;
+        const floor = finalcords.floor.find(f => sameFloorName(f.name, oldName));
+        if (!oldName || !floor || new_floor) return;
+        const newName = await bpsPromptText(
+            `New name for the floor "${floor.name}". Zones, receivers and calibration are kept. Map cards and automations that use the old name must be updated by hand.`,
+            { initial: floor.name, confirmText: "Rename" }
+        );
+        if (newName === undefined || newName === floor.name) return;
+        let res;
+        try {
+            res = await bpsFetch("/api/bps/rename_floor", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ old: floor.name, new: newName }),
+            });
+        } catch (e) {
+            bpsToast("Could not rename the floor.");
+            return;
+        }
+        if (!res.ok) {
+            const text = await res.text().catch(() => "");
+            bpsToast(text || `Could not rename the floor (${res.status}).`);
+            return;
+        }
+        const out = await res.json().catch(() => ({}));
+        const finalName = out.name || newName;
+        // Mirror the rename locally so a later Save keeps the new name, and
+        // any unsaved edits on this floor stay with it.
+        floor.name = finalName;
+        SelMapName = finalName;
+        mapname.value = finalName;
+        if (out.file) imgfilename = out.file;
+        await getSavedMaps();
+        if (out.file) mapSelector.value = out.file;
+        bpsToast(`Floor renamed to "${finalName}".`);
+    });
 
     //When clicking the delete button, remove the floor and reset the canvas.
     deleteButton.addEventListener("click", async function () {
