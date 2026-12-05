@@ -42,6 +42,7 @@ from .calibration import (
     async_start_auto_if_enabled,
     get_calibration_state,
     refresh_receivers_from_coords,
+    save_calibration_state,
 )
 from .storage import (
     BPS_FILE_LOCK,
@@ -55,6 +56,7 @@ from .storage import (
     get_settings_raw, load_settings, save_settings,
 )
 from .zone_adjust import adjust_zones, adjust_subzones
+from . import floor_rename
 from .zone_links import build_zone_links, collect_candidates
 from .placement import analyze as analyze_placement
 from .usage import async_setup_usage
@@ -1622,6 +1624,7 @@ async def async_setup(hass, config):
             hass.http.register_view(BPSDistanceSensorsAPI())
             hass.http.register_view(BPSAddDeviceAPI())
             hass.http.register_view(BPSTruthAPI())
+            hass.http.register_view(BPSRenameFloorAPI())
             hass.data["bps_views_registered"] = True
 
         config_path = hass.config.path()
@@ -2913,6 +2916,95 @@ def _truth_payload(hass):
                        for m in marks if now <= m.get("until", 0)],
         **truth.evaluate([m for m in marks if now > m.get("until", 0)]),
     }
+
+
+class BPSRenameFloorAPI(HomeAssistantView):
+    """Rename a floor (issue #63). POST {"old": name, "new": name}.
+
+    The name is a key in several places, so they move together under the
+    layout lock: the image file (``<name>.<ext>``), the layout, the
+    calibration state and the truth marks. The image goes first and is put
+    back if the layout save fails, so the layout never names a missing image.
+    Map cards and automations that name the floor are the user's to update;
+    the panel says so before renaming.
+    """
+    url = "/api/bps/rename_floor"
+    name = "api:bps:rename_floor"
+    requires_auth = True
+
+    async def post(self, request):
+        hass = request.app["hass"]
+        if not can_configure(hass, request):
+            return denied()
+        try:
+            data = await request.json()
+        except Exception:
+            return web.Response(status=400, text="Bad request")
+        if not isinstance(data, dict):
+            return web.Response(status=400, text="Bad request")
+        old = str(data.get("old") or "").strip()
+
+        cal = get_calibration_state(hass)
+        if cal.get("state") == "sampling" and cal.get("mode") == "manual":
+            return web.Response(status=409, text="A calibration is running. Rename the floor when it has finished.")
+
+        maps_path = maps_dir(hass)
+        async with BPS_FILE_LOCK:
+            layout = get_bps_data_for_edit(hass)
+            if not isinstance(layout, dict):
+                return web.Response(status=400, text="No BPS data saved.")
+            new, error = floor_rename.validate(layout, old, data.get("new"))
+            if error:
+                return web.Response(status=400, text=error)
+            old_name = floor_rename.find_floor(layout, old)["name"]
+
+            def _list():
+                if not maps_path.is_dir():
+                    return []
+                return [f.name for f in maps_path.iterdir() if f.is_file()]
+
+            files = await hass.async_add_executor_job(_list)
+            old_file = floor_rename.find_map_file(
+                [f for f in files if Path(f).suffix.lower() in _ALLOWED_MAP_EXTS], old_name)
+            src = dst = None
+            if old_file:
+                src = _safe_maps_child(maps_path, old_file, None)
+                dst = _safe_maps_child(maps_path, new + Path(old_file).suffix, _ALLOWED_MAP_EXTS)
+                if src is None or dst is None:
+                    return web.Response(status=400, text="That name can't be used as a file name.")
+                clash = floor_rename.find_map_file(
+                    [f for f in files if f != old_file and Path(f).suffix.lower() in _ALLOWED_MAP_EXTS], new)
+                if clash:
+                    return web.Response(status=409, text=f'There is already a floor image named "{clash}".')
+                try:
+                    await hass.async_add_executor_job(src.rename, dst)
+                except OSError as e:
+                    _LOGGER.error("Rename floor: could not rename %s: %s", old_file, e)
+                    return web.Response(status=500, text="Could not rename the floor image.")
+
+            floor_rename.rename_layout(layout, old_name, new)
+            try:
+                await save_bps_data(hass, layout)
+            except Exception as e:
+                _LOGGER.error("Rename floor: could not save the layout: %s", e)
+                if src is not None:
+                    try:
+                        await hass.async_add_executor_job(dst.rename, src)
+                    except OSError:
+                        pass
+                return web.Response(status=500, text="Could not save the renamed floor.")
+
+            if floor_rename.rename_calibration(cal, old_name, new):
+                await save_calibration_state(hass)
+
+        dom = hass.data.setdefault(DOMAIN, {})
+        marks = floor_rename.rename_marks(dom.get("truth_marks"), old_name, new)
+        if marks:
+            _truth_save_later(hass)
+        dom.pop("fp_refs", None)
+        _LOGGER.info('Renamed floor "%s" to "%s" (image %s, %d truth marks)',
+                     old_name, new, dst.name if dst else "none", marks)
+        return web.json_response({"name": new, "file": dst.name if dst else None})
 
 
 class BPSTruthAPI(HomeAssistantView):

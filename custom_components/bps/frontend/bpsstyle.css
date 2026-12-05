@@ -3494,3 +3494,20 @@ input[type="checkbox"] { accent-color: hsl(var(--sidebar-primary)); }
 .bps-acc-best td { font-weight: 700; }
 .bps-track-mark { opacity: 0.7; }
 .bps-track-mark:hover { color: inherit; }
+
+/* Floor name label with the Rename… button on the right (issue #63). */
+.bps-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bps-rename-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: 0;
+    color: hsl(var(--sidebar-primary));
+    cursor: pointer;
+}
+.bps-rename-btn:hover { text-decoration: underline; }
+.bps-rename-btn[hidden] { display: none; }
