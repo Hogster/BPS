@@ -64,6 +64,7 @@ from .engine import async_setup_engine, register_services
 from . import distance_sensors
 from . import add_device
 from . import bermuda_source
+from . import bermuda_names
 from . import fingerprint
 from . import truth
 from .learned import apply_pref_action, build_learned, scan_log
@@ -368,8 +369,10 @@ async def update_tracked_entities(hass, jinja_code):
                 await asyncio.sleep(10)
                 continue  # Skip and start over
             
-            cleaned = [item.split("_distance_to_")[0].replace("sensor.", "") for item in tracked_entities]
-            unique_values = list(set(cleaned))
+            # One name per Bermuda device even when its sensors' ids differ
+            # (a renamed device's newer sensors carry another prefix, #66).
+            cleaned = [bermuda_names.split(hass, item)[0] for item in tracked_entities]
+            unique_values = list({c for c in cleaned if c})
             # Use a separate copy per entity to avoid cross-entity mutation side effects.
             layout = get_bps_data(hass)
             new_global_data = [{"entity": ent, "data": copy.deepcopy(layout)} for ent in unique_values]
@@ -438,7 +441,7 @@ def _scanner_slugs_and_readings(hass):
         eid = st.entity_id
         if eid not in allowed:
             continue
-        slug = eid.split("_distance_to_", 1)[1]
+        slug = bermuda_names.split(hass, eid)[1]
         slugs.add(slug)
         if st.state not in (None, "", "unknown", "unavailable"):
             with_reading.add(slug)
@@ -563,8 +566,7 @@ def _scanner_linking(hass, coordinates_json):
         eid = st.entity_id
         if eid not in allowed:
             continue
-        device_part, slug = eid.split("_distance_to_", 1)
-        device = device_part[len("sensor."):] if device_part.startswith("sensor.") else device_part
+        device, slug = bermuda_names.split(hass, eid)
         state = None if st.state is None else str(st.state)
         by_slug.setdefault(slug, []).append({"device": device, "entity_id": eid, "state": state})
 
@@ -621,8 +623,7 @@ def _beacon_links(hass):
         eid = st.entity_id
         if eid not in allowed:
             continue
-        device_part, slug = eid.split("_distance_to_", 1)
-        device = device_part[len("sensor."):] if device_part.startswith("sensor.") else device_part
+        device, slug = bermuda_names.split(hass, eid)
         beacons.setdefault(device, [])
         if st.state in _NO_DISTANCE_STATES:
             continue
@@ -843,7 +844,7 @@ async def update_receiver_radii(hass, eids):
                 continue   # Bermuda doesn't hear it through this receiver right now
             rec_value = None
             if reading is None:
-                entity_id = "sensor." + eids["entity"] + "_distance_to_" + receiver["entity_id"]
+                entity_id = bermuda_names.entity_for(hass, eids["entity"], receiver["entity_id"])
                 rec_value = hass.states.get(entity_id)
             if reading is not None or rec_value is not None:
                 try:
@@ -2084,7 +2085,7 @@ class BPSReadAPIText(HomeAssistantView):
         receivers = []
         try:
             allowed = _bermuda_distance_sensor_ids(hass)
-            entities = sorted({eid[len("sensor."):].split("_distance_to_")[0] for eid in allowed})
+            entities = sorted({bermuda_names.split(hass, eid)[0] for eid in allowed})
             receivers = sorted({eid.split("_distance_to_", 1)[1] for eid in allowed})
             # Reading Bermuda directly, its distance sensors are turned off and
             # have no state: list what Bermuda itself knows as well.

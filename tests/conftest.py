@@ -145,7 +145,11 @@ def _install_homeassistant_stubs():
     # `from homeassistant.helpers.storage import Store` — expose the submodule
     # on its parent (as done for panel_custom above).
     helpers.storage = sys.modules["homeassistant.helpers.storage"]
-    _module("homeassistant.helpers.event", async_track_state_change_event=lambda *a, **k: None)
+    _module("homeassistant.helpers.event", async_track_state_change_event=lambda *a, **k: None,
+            async_track_time_interval=lambda *a, **k: (lambda: None))
+    # sensor.py (the BPS entities) is importable for its pure helpers.
+    _module("homeassistant.components.sensor", SensorEntity=object)
+    _module("homeassistant.helpers.entity", DeviceInfo=dict)
     _module("homeassistant.helpers.template", Template=object)
     def _callback(func):
         # Like HA: marks the function, which fails on a bound method.
