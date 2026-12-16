@@ -10,6 +10,10 @@ One JSON object per line in ``<config>/bps_data/events-YYYY-MM.jsonl``:
 * ``suggestion`` a question asked / answered / expired, and automatic runs
 * ``follow``     follow-me sessions (started, joined, left, stopped)
 
+Zone and action records carry ``ctx``, the situation at that moment (sun,
+darkness, weather, light level in the zone, who is home; see situation.py),
+so routines can be learned from what people do and when.
+
 Nothing leaves the install. Writing is append-only and batched off the event
 loop; files older than ``KEEP_MONTHS`` are deleted. Turn it off with Settings
 -> Features -> History (then nothing is written; follow me and suggestions
@@ -24,6 +28,7 @@ import time
 from datetime import datetime
 
 from .rooms import as_callback
+from .situation import snapshot
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -142,7 +147,14 @@ class ActivityLogger:
         d = event.data
         person = str(d.get("person") or "").split(".", 1)[-1]
         self.log.log("zone", person=person, **{"from": d.get("from"), "to": d.get("to")},
-                     tracker=d.get("tracker"))
+                     tracker=d.get("tracker"), ctx=self._ctx(d.get("to")))
+
+    def _ctx(self, zone):
+        try:
+            return snapshot(self.hass, self.home, zone)
+        except Exception as e:   # never lose the record over its context
+            _LOGGER.debug("BPS situation snapshot failed: %s", e)
+            return None
 
     def _state_changed(self, event):
         eid = event.data.get("entity_id") or ""
@@ -159,6 +171,7 @@ class ActivityLogger:
         if ctx is None or ctx.parent_id is not None:
             return  # automation/script driven
         rec = describe_action(self.home, eid, old.state, new.state, new.attributes, ctx.user_id)
+        rec["ctx"] = self._ctx(rec.get("zone"))
         self.log.log("action", **rec)
 
 

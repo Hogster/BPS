@@ -9,6 +9,7 @@ from datetime import timedelta
 from homeassistant.helpers.event import async_track_time_interval
 
 from . import bermuda_source
+from . import bermuda_names
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -114,7 +115,8 @@ def get_filtered_entities(hass):
         entry = ent_reg.async_get(eid)
         if entry is None or entry.platform != "bermuda":
             continue
-        filtered.add(eid.replace("sensor.", "").split("_distance_to_")[0])
+        # One name per Bermuda device, even if its sensors' ids differ (#66).
+        filtered.add(bermuda_names.split(hass, eid)[0])
     # Devices Bermuda tracks, read straight from Bermuda (bermuda_source.py):
     # these need no distance sensors at all.
     direct = bermuda_source.async_tracked(hass)
@@ -313,6 +315,10 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         if "_distance_to_" not in entity_id or event.data.get("old_state") is not None:
             return
 
+        # A new distance sensor (often: a new receiver) may carry another
+        # prefix than its device's older sensors; read the registry afresh so
+        # it maps to the existing device instead of founding a new one (#66).
+        bermuda_names.forget(hass)
         new_entities = get_filtered_entities(hass)
         new_sensors = []
 
