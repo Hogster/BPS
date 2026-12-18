@@ -223,3 +223,43 @@ def test_map_urls_point_at_authenticated_view(tmp_path):
     maps.mkdir()
     (maps / "Main floor.png").write_bytes(b"x")
     assert bps._map_urls(hass) == {"Main floor": "/api/bps/map/Main%20floor.png"}
+
+
+def test_frontend_view_serves_only_bundled_files(tmp_path):
+    """The route has no login, and aiohttp decodes %2F inside {file_name}."""
+    secret = tmp_path / "secrets.yaml"
+    secret.write_text("x: 1", encoding="utf-8")
+    view = bps.BPSFrontendView()
+    for name in (str(secret), "/etc/passwd", "../manifest.json", "..", ".", "",
+                 "./script.js", "sub/../script.js", r"..\manifest.json",
+                 str(bps.FRONTEND_PATH / "script.js"), "missing.js"):
+        assert run(view.get(None, name)).status == 404, name
+
+
+def test_frontend_view_serves_every_bundled_file():
+    view = bps.BPSFrontendView()
+    for name in ("bps-panel.js", "bps-map-card.js", "script.js", "i18n.js", "index.html",
+                 "style.css", "bpsstyle.css", "person.svg", "beacon.svg"):
+        got = run(view.get(None, name))
+        assert got.status == 200 and bps.Path(got.path) == bps.FRONTEND_PATH / name
+        assert got.headers["Cache-Control"] == "no-cache"
+
+
+def test_icon_upload_refuses_non_images(tmp_path, monkeypatch):
+    monkeypatch.setattr(bps, "can_configure", lambda hass, request: True)
+    hass = make_hass(tmp_path)
+    (tmp_path / "www" / "bps_icons").mkdir(parents=True)
+
+    class Req:
+        app = {"hass": hass}
+
+        def __init__(self, name):
+            self.name = name
+
+        async def post(self):
+            return {"icon": _Upload(self.name)}
+
+    view = bps.BPSUploadTrackerIconAPI()
+    assert run(view.post(Req("page.html"))).status == 400
+    assert run(view.post(Req("noext"))).status == 400
+    assert run(view.post(Req("me.PNG"))).status == 200
