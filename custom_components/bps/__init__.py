@@ -80,6 +80,9 @@ _LOGGER = logging.getLogger(__name__)
 DOMAIN = "bps"
 OPTION_SHOW_SIDEBAR_PANEL = "show_sidebar_panel"
 FRONTEND_PATH = Path(__file__).parent / "frontend"
+# The only names the unauthenticated /bps/ route may serve. Matched exactly: a
+# name from the URL can hold an encoded "/", so it must never build a path.
+FRONTEND_FILES = frozenset(p.name for p in FRONTEND_PATH.iterdir() if p.is_file())
 LEGACY_BPS_ENTITY_PATTERN = re.compile(r"^sensor\.(.+)_\1_bps_(zone|floor)$")
 
 # Global data (the layout now lives in the Store; see storage.get_bps_data)
@@ -129,6 +132,7 @@ RADIUS_JUMP_TOL = 0.5
 # filenames are never trusted for filesystem paths (see _safe_maps_child).
 # .jfif/.jpe are ordinary JPEG variants a browser's image/jpeg picker yields.
 _ALLOWED_MAP_EXTS = MAP_IMAGE_EXTS
+_ALLOWED_ICON_EXTS = {".png", ".jpg", ".jpeg", ".jfif", ".webp", ".svg"}
 MAX_MAP_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
 # Non-map files that once lived in the maps folder and must never be deletable via the
 # save_text "remove" field (that field is only meant to drop an old map image).
@@ -1891,14 +1895,12 @@ class BPSFrontendView(HomeAssistantView):
     requires_auth = False
 
     async def get(self, request, file_name):
-        """Serve static files from the frontend folder."""
-        frontend_path = FRONTEND_PATH / file_name
-
-        _LOGGER.info(f"Serving file: {frontend_path}")
-
-        if not frontend_path.is_file():
-            _LOGGER.error(f"Requested file not found: {frontend_path}")
+        """Serve one of the bundled frontend files."""
+        if file_name not in FRONTEND_FILES:
+            _LOGGER.warning("Refused a request for an unknown frontend file: %r", file_name)
             return web.Response(status=404, text="File not found")
+
+        frontend_path = FRONTEND_PATH / file_name
 
         response = web.FileResponse(path=str(frontend_path))
         # The panel's script.js/CSS change on every integration update. Without
@@ -2677,7 +2679,7 @@ class BPSTrackerIconsListAPI(HomeAssistantView):
             return [
                 {"value": f"/local/bps_icons/{entry.name}", "label": entry.name}
                 for entry in entries
-                if entry.is_file() and entry.name.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".svg"))
+                if entry.is_file() and Path(entry.name).suffix.lower() in _ALLOWED_ICON_EXTS
             ]
 
     async def get(self, request):
@@ -2714,6 +2716,9 @@ class BPSUploadTrackerIconAPI(HomeAssistantView):
         safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", Path(icon_file.filename).name)
         if not safe_name:
             return web.Response(status=400, text="Invalid filename")
+        # These land in /local, which is public: images only.
+        if Path(safe_name).suffix.lower() not in _ALLOWED_ICON_EXTS:
+            return web.Response(status=400, text="Invalid icon file type")
 
         icons_path = hass.config.path("www/bps_icons")
         try:
