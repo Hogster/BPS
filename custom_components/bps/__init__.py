@@ -8,7 +8,6 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.frontend import async_remove_panel
 from homeassistant.components import panel_custom
 from homeassistant.helpers.event import async_track_state_change_event
-from homeassistant.helpers.template import Template
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import device_registry as dr
@@ -336,11 +335,10 @@ def cleanup_legacy_bps_registry_and_states(hass: HomeAssistant):
         _LOGGER.info("Removing legacy BPS state: %s", entity_id)
         hass.states.async_remove(entity_id)
 
-async def update_tracked_entities(hass, jinja_code):
-    """Update tracked_entities with the result of the Jinja code once per second."""
+async def update_tracked_entities(hass):
+    """Refresh tracked_entities from Bermuda's distance sensors once per second."""
     global tracked_entities, tracked_listeners, new_global_data
     global secToUpdate
-    template = Template(jinja_code, hass)  # compile once; async_render re-evaluates each tick
     while True:
         try:
             # Straight from Bermuda when it has the read API (bermuda_source.py):
@@ -353,13 +351,13 @@ async def update_tracked_entities(hass, jinja_code):
                     f"sensor.{dev}_distance_to_{rec}" for dev, recs in direct.items() for rec in recs
                 ]
             else:
-                tracked_entities = template.async_render()
-                # The template matches every "_distance_to_" sensor; keep only the
-                # ones Bermuda actually owns, so look-alike sensors from other
-                # integrations (e.g. an mmWave sensor's
-                # "_distance_to_detection_object") never become tracked devices.
-                allowed = set(_bermuda_distance_sensor_ids(hass))
-                tracked_entities = [e for e in tracked_entities if e in allowed]
+                # Read straight from the state machine and the entity registry,
+                # not through a Jinja template: rendering one over every sensor
+                # each second was costly and is where HA crashed in #72. Only
+                # sensors Bermuda owns count, so look-alikes from other
+                # integrations (an mmWave "_distance_to_detection_object")
+                # never become tracked devices.
+                tracked_entities = _bermuda_distance_sensor_ids(hass)
 
             await prune_stale_positions(hass)
 
@@ -384,7 +382,7 @@ async def update_tracked_entities(hass, jinja_code):
             await process_entities(hass, new_global_data)
 
         except Exception as e:
-            _LOGGER.info(f"Error executing Jinja code: {e}")
+            _LOGGER.info("Tracking update failed: %s", e)
 
         # Refresh receiver liveness on its own slower cadence.
         now_ts = time.time()
@@ -1730,20 +1728,10 @@ async def async_setup(hass, config):
         except Exception as e:
             _LOGGER.warning("Automatic distance sensors disabled: %s", e)
 
-        jinja_code = """
-        {{
-            states.sensor
-            | selectattr("entity_id", "search", "_distance_to_")
-            | map(attribute="entity_id")
-            | unique
-            | list
-        }}
-        """
-
         old_task = hass.data.get("bps_update_task")
         if old_task:
             old_task.cancel()
-        hass.data["bps_update_task"] = hass.async_create_task(update_tracked_entities(hass, jinja_code))
+        hass.data["bps_update_task"] = hass.async_create_task(update_tracked_entities(hass))
 
         async def handle_homeassistant_stop(event):
             """Stop background work promptly so shutdown cannot drag or leave
@@ -1854,6 +1842,7 @@ async def async_unload_entry(hass: HomeAssistant, entry):
     # Allow clean setup after integration reload/removal.
     hass.data.pop("bps_initialized", None)
     hass.data.pop("bps_sensors", None)
+    hass.data.pop("bps_zone_count_sensors", None)
 
     return True
 

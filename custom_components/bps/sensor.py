@@ -164,6 +164,69 @@ class CustomDistanceSensor(SensorEntity):
         # Used by the sub-zone sensor to carry "parent_zone"; empty for the rest.
         return self._attrs
 
+ZONE_COUNT_UID = "zone_count_"
+GLOBAL_DEVICE = ("bps", "global")
+
+
+class ZoneCountSensor(SensorEntity):
+    """sensor.bps_zone_<zone>: how many people are in a zone (#68).
+
+    A real entity with a unique id under the "BPS Global" device, so it shows
+    up under the integration, can be renamed, and is offered by integrations
+    that only list registry entities (Area Occupancy Detection).
+    """
+
+    _attr_should_poll = False
+    _attr_icon = "mdi:account-group"
+    _attr_state_class = "measurement"
+
+    def __init__(self, slug):
+        self._attr_unique_id = f"{ZONE_COUNT_UID}{slug}"
+        self.entity_id = f"sensor.bps_zone_{slug}"
+        self._attr_device_info = DeviceInfo(identifiers={GLOBAL_DEVICE}, name="BPS Global", manufacturer="BPS")
+        self._attr_native_value = None
+        self._attr_extra_state_attributes = {}
+
+    def set(self, value, name, unit, attrs):
+        self._attr_native_value = value
+        self._attr_name = name
+        self._attr_native_unit_of_measurement = unit
+        self._attr_extra_state_attributes = attrs
+        if getattr(self, "hass", None) is not None:
+            self.async_write_ha_state()
+
+
+class ZoneCountSensors:
+    """Creates, updates and retires the zone count sensors for rooms.ZoneCounts."""
+
+    def __init__(self, hass, add_entities):
+        self.hass = hass
+        self._add = add_entities
+        self.entities = {}
+
+    def publish(self, slug, value, name, unit, attrs):
+        ent = self.entities.get(slug)
+        if ent is None:
+            ent = self.entities[slug] = ZoneCountSensor(slug)
+            ent.set(value, name, unit, attrs)
+            self._add([ent])
+        else:
+            ent.set(value, name, unit, attrs)
+
+    def retire(self, keep):
+        """Remove the sensors of zones that no longer exist, also ones left in
+        the registry by an earlier run."""
+        keep = set(keep)
+        for slug in [s for s in self.entities if s not in keep]:
+            self.entities.pop(slug)
+        reg = er.async_get(self.hass)
+        for entry in list(reg.entities.values()):
+            uid = str(entry.unique_id or "")
+            if entry.platform == "bps" and uid.startswith(ZONE_COUNT_UID) and uid[len(ZONE_COUNT_UID):] not in keep:
+                _LOGGER.info("Removing the count sensor of a deleted zone: %s", entry.entity_id)
+                reg.async_remove(entry.entity_id)
+
+
 def cleanup_legacy_bps_entities(hass):
     """Remove old duplicated-name BPS entities from entity registry."""
     entity_registry = er.async_get(hass)
@@ -280,10 +343,14 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
             entry.entity_id
             for entry in entity_registry.entities.values()
             if entry.platform == "bps" and entry.entity_id not in expected_entity_ids
+            # Zone counts are managed by ZoneCountSensors, not per tracker.
+            and not str(entry.unique_id or "").startswith(ZONE_COUNT_UID)
         ]
         for entity_id in stale_bps_ids:
             _LOGGER.info("Removing stale BPS registry entity: %s", entity_id)
             entity_registry.async_remove(entity_id)
+
+    hass.data["bps_zone_count_sensors"] = ZoneCountSensors(hass, async_add_entities)
 
     new_sensors = []
     for entity in entities:

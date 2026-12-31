@@ -98,6 +98,32 @@ def entity_for(hass, device, slug):
     return _maps(hass)[1].get((device, slug)) or f"sensor.{device}{DISTANCE_TO}{slug}"
 
 
+def receiver_macs(hass):
+    """{receiver slug: {scanner MAC, ...}} read from the distance sensors'
+    unique ids (``<device>_<scanner MAC>_range``).
+
+    The receiver slug in a sensor id is frozen when Bermuda creates it, while
+    the scanner's name follows renames; the MAC in the unique id is the one
+    stable link between a placed receiver and the scanner in dump_devices.
+    """
+    out = {}
+    try:
+        from homeassistant.helpers import entity_registry as er  # noqa: PLC0415
+        entries = list(er.async_get(hass).entities.values())
+    except Exception:
+        return out
+    for e in entries:
+        if e.platform != "bermuda":
+            continue
+        cut = _cut(e.entity_id)
+        m = PER_RECEIVER.search(str(e.unique_id or ""))
+        if cut is None or m is None:
+            continue
+        mac = m.group(0)[1:-len("_range")].lower()
+        out.setdefault(cut[1], set()).add(mac)
+    return out
+
+
 def forget(hass):
     """Drop the cache (tests, or right after the registry changed)."""
     data = getattr(hass, "data", None)
