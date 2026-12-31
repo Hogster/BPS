@@ -110,6 +110,8 @@ def test_zone_count_sensor_has_unique_id_and_device():
     assert s.unique_id == "zone_count_kuche" if hasattr(s, "unique_id") else s._attr_unique_id == "zone_count_kuche"
     assert s.entity_id == "sensor.bps_zone_kuche"
     assert s._attr_device_info["identifiers"] == {("bps", "global")}
+    s.set(1, "BPS people Küche", "people", {})
+    assert s._attr_has_entity_name and s._attr_name == "people Küche"   # HA adds "BPS"
 
 
 def test_zone_count_sensors_add_once_update_and_retire(monkeypatch):

@@ -171,7 +171,7 @@ GLOBAL_DEVICE = ("bps", "global")
 class ZoneCountSensor(SensorEntity):
     """sensor.bps_zone_<zone>: how many people are in a zone (#68).
 
-    A real entity with a unique id under the "BPS Global" device, so it shows
+    A real entity with a unique id under one "BPS" device, so it shows
     up under the integration, can be renamed, and is offered by integrations
     that only list registry entities (Area Occupancy Detection).
     """
@@ -179,17 +179,20 @@ class ZoneCountSensor(SensorEntity):
     _attr_should_poll = False
     _attr_icon = "mdi:account-group"
     _attr_state_class = "measurement"
+    # HA puts the device name in front: device "BPS" + "people Kitchen" gives
+    # the same "BPS people Kitchen" the plain states had.
+    _attr_has_entity_name = True
 
     def __init__(self, slug):
         self._attr_unique_id = f"{ZONE_COUNT_UID}{slug}"
         self.entity_id = f"sensor.bps_zone_{slug}"
-        self._attr_device_info = DeviceInfo(identifiers={GLOBAL_DEVICE}, name="BPS Global", manufacturer="BPS")
+        self._attr_device_info = DeviceInfo(identifiers={GLOBAL_DEVICE}, name="BPS", manufacturer="BPS")
         self._attr_native_value = None
         self._attr_extra_state_attributes = {}
 
     def set(self, value, name, unit, attrs):
         self._attr_native_value = value
-        self._attr_name = name
+        self._attr_name = name[4:] if name.startswith("BPS ") else name
         self._attr_native_unit_of_measurement = unit
         self._attr_extra_state_attributes = attrs
         if getattr(self, "hass", None) is not None:
