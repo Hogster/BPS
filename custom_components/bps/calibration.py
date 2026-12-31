@@ -47,6 +47,7 @@ _LOGGER = logging.getLogger(__name__)
 # Layout + calibration state now live in HA's Store (see storage.py). The
 # shared write lock lives there too so both modules serialize on one lock
 # without an import cycle.
+from . import bermuda_names
 from .storage import (
     BPS_FILE_LOCK,
     get_bps_data_for_edit,
@@ -258,9 +259,21 @@ def _build_receiver_map(coords, floor_name=None) -> dict:
     return receivers
 
 
-def _match_scanners(cal: dict, devices: dict) -> dict:
+def _scanner_ids(dev) -> set:
+    """Every MAC a dump_devices scanner entry is known by (lowercase)."""
+    return {
+        str(dev.get(k)).lower()
+        for k in ("address", "unique_id", "address_wifi_mac", "address_ble_mac")
+        if dev.get(k)
+    }
+
+
+def _match_scanners(cal: dict, devices: dict, receiver_macs=None) -> dict:
     """Map scanner MAC -> placed receiver slug (issue #63).
 
+    Tier 0: the scanner MAC in the placed receiver's own distance sensors
+    (``receiver_macs``, from Bermuda's unique ids). Exact, and it survives
+    any rename on either side (#71).
     Tier 1: slugify(current device name) == placed slug — names still in sync.
     Tier 2: hardware identity for placements no name matched: the stored
     scanner_uid (panel re-link, issue #64) or the MAC-derived hex tail in the
@@ -275,16 +288,30 @@ def _match_scanners(cal: dict, devices: dict) -> dict:
     adverts sampled".
     """
     scanners = []
+    ids_by_address = {}
     for dev in devices.values():
         if not isinstance(dev, dict) or dev.get("_is_scanner") is not True:
             continue
         address = str(dev.get("address") or "").lower()
         scanners.append((address, slugify(str(dev.get("name") or ""))))
+        ids_by_address[address] = _scanner_ids(dev)
 
     scanner_slug_by_mac = {}
+    # Tier 0: only a single scanner may claim a placement, and a scanner
+    # only one placement.
+    for slug in cal["receivers"]:
+        macs = (receiver_macs or {}).get(slug)
+        if not macs:
+            continue
+        hits = [a for a, ids in ids_by_address.items() if ids & macs and a not in scanner_slug_by_mac]
+        if len(hits) == 1:
+            scanner_slug_by_mac[hits[0]] = slug
+    claimed = set(scanner_slug_by_mac.values())
     for address, name_slug in scanners:
-        if name_slug in cal["receivers"]:
+        if (name_slug in cal["receivers"] and name_slug not in claimed
+                and address not in scanner_slug_by_mac):
             scanner_slug_by_mac[address] = name_slug
+            claimed.add(name_slug)
 
     matched_slugs = set(scanner_slug_by_mac.values())
     # Tier-2 candidates: devices tier 1 didn't claim, excluding any whose
@@ -346,13 +373,13 @@ def _all_placed_slugs(coords) -> set:
     return slugs
 
 
-def _ingest_dump(cal: dict, devices: dict) -> None:
+def _ingest_dump(cal: dict, devices: dict, receiver_macs=None) -> None:
     """Extract fresh probe-to-probe raw distances from a dump_devices payload."""
     if not isinstance(devices, dict):
         return
 
     # Scanner MAC -> receiver slug, restricted to receivers on this floor.
-    scanner_slug_by_mac = _match_scanners(cal, devices)
+    scanner_slug_by_mac = _match_scanners(cal, devices, receiver_macs)
 
     # Monotonic "now": the freshest advert stamp in the payload.
     newest = 0.0
@@ -631,7 +658,7 @@ async def _sample_loop(hass, cal: dict) -> None:
     try:
         while time.time() < cal["ends_at"]:
             try:
-                _ingest_dump(cal, await _dump_devices(hass))
+                _ingest_dump(cal, await _dump_devices(hass), bermuda_names.receiver_macs(hass))
                 failures = 0
             except Exception as e:  # service missing, timeout, bad payload
                 failures += 1
@@ -651,7 +678,7 @@ async def _sample_loop(hass, cal: dict) -> None:
         # classified against reality — mirrors the auto loop's pre-solve
         # ingest. A failed dump just falls back to what the window gathered.
         try:
-            _ingest_dump(cal, await _dump_devices(hass))
+            _ingest_dump(cal, await _dump_devices(hass), bermuda_names.receiver_macs(hass))
         except Exception as e:
             _LOGGER.debug("Final calibration dump failed: %s", e)
 
@@ -683,7 +710,7 @@ async def _auto_loop(hass, cal: dict) -> None:
     try:
         while True:
             try:
-                _ingest_dump(cal, await _dump_devices(hass))
+                _ingest_dump(cal, await _dump_devices(hass), bermuda_names.receiver_macs(hass))
                 if cal["error"] and cal["error"].startswith("bermuda.dump_devices"):
                     cal["error"] = None
             except Exception as e:
@@ -719,11 +746,40 @@ async def _auto_solve_and_apply(hass, cal: dict) -> None:
     cal["receivers"] = _build_receiver_map(coords)
     cal["all_placed_slugs"] = _all_placed_slugs(coords)
     try:
-        _ingest_dump(cal, await _dump_devices(hass))
+        _ingest_dump(cal, await _dump_devices(hass), bermuda_names.receiver_macs(hass))
     except Exception as e:
         _LOGGER.debug("Pre-solve dump failed; missing-receiver buckets may lag one cycle: %s", e)
     async with BPS_FILE_LOCK:
         await _auto_solve_and_apply_locked(hass, cal)
+
+
+# Auto mode applies a solve only when it is trustworthy (#71): bad samples
+# can fit "better" on paper while moving every tracker to the wrong room.
+AUTO_MAX_ERROR_BEFORE = 5.0   # typical error factor; above this the data is noise
+AUTO_MIN_CONFIDENT = 3        # receivers the fit must be sure about
+
+
+def auto_apply_plan(result, previous):
+    """({slug: correction} to apply, reason to skip or None).
+
+    Low-confidence receivers keep their previous correction; the rest of the
+    floor is applied only if enough receivers are confident and the samples
+    were sane. An empty dict with no reason means nothing moved enough.
+    """
+    receivers = result.get("receivers") or {}
+    low = set(result.get("low_confidence") or [])
+    confident = {s: c for s, c in receivers.items() if s not in low}
+    if (result.get("error_factor_before") or 0) > AUTO_MAX_ERROR_BEFORE:
+        return {}, "the measured distances are too far off to calibrate from"
+    if len(confident) < AUTO_MIN_CONFIDENT or len(confident) * 2 < len(receivers):
+        return {}, "too few receivers with a confident result"
+    moved = {
+        s: c for s, c in confident.items()
+        if abs(c / previous.get(s, 1.0) - 1.0) >= APPLY_EPSILON or s not in previous
+    }
+    if previous and not moved:
+        return {}, None
+    return confident, None
 
 
 async def _auto_solve_and_apply_locked(hass, cal: dict) -> None:
@@ -750,15 +806,19 @@ async def _auto_solve_and_apply_locked(hass, cal: dict) -> None:
         cal["last_solved_at"] = result["solved_at"]
 
         previous = cal["applied"].get(floor_name, {})
-        deltas = [
-            abs(result["receivers"][slug] / previous.get(slug, 1.0) - 1.0)
-            for slug in result["receivers"]
-        ]
-        if previous and deltas and max(deltas) < APPLY_EPSILON:
+        usable, skip = auto_apply_plan(result, previous)
+        skipped = cal.setdefault("auto_skipped", {})
+        if skip:
+            # Keep the last good corrections; the report shows why (#71).
+            skipped[floor_name] = {"at": result["solved_at"], "reason": skip}
+            _LOGGER.info("Auto-calibration not applied on %s: %s", floor_name, skip)
+            continue
+        skipped.pop(floor_name, None)
+        if not usable:
             continue  # nothing moved enough to rewrite the file
 
         for receiver in floor.get("receivers", []):
-            correction = result["receivers"].get(str(receiver.get("entity_id")))
+            correction = usable.get(str(receiver.get("entity_id")))
             if correction is not None:
                 receiver["correction"] = correction
         floor["calibration"] = {
@@ -768,7 +828,7 @@ async def _auto_solve_and_apply_locked(hass, cal: dict) -> None:
             "error_factor_before": result["error_factor_before"],
             "error_factor_after": result["error_factor_after"],
         }
-        cal["applied"][floor_name] = dict(result["receivers"])
+        cal["applied"][floor_name] = {**previous, **usable}
         changed = True
 
     if changed:
@@ -991,6 +1051,7 @@ def _status_payload(cal: dict) -> dict:
         "floor": cal["floor"],
         "error": cal["error"],
         "results": cal["results"],
+        "auto_skipped": cal.get("auto_skipped") or {},
         "last_solved_at": cal["last_solved_at"],
         "pair_counts": pair_counts,
         "receiver_count": len(cal["receivers"]),

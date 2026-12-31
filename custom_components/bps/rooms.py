@@ -18,6 +18,7 @@ see).
 from __future__ import annotations
 
 import logging
+import re
 import time
 
 from .zone_links import iter_zones, norm
@@ -28,9 +29,24 @@ PRESENCE_HOLD_S = 120     # keep a room-sensor head count this long after it dro
 AWAY_STATES = (None, "", "unknown", "unavailable", "away", "not_home")
 
 
+# Letters NFKD can't split into base + accent.
+_TRANSLIT = str.maketrans({"ß": "ss", "æ": "ae", "ø": "o", "œ": "oe", "đ": "d", "ł": "l", "þ": "th", "ð": "d"})
+
+
 def slug(text) -> str:
-    """Entity-id friendly zone slug ("Hallway floor 1" -> "hallwayfloor1")."""
-    return norm(text)
+    """Entity-id friendly zone slug ("Hallway floor 1" -> "hallwayfloor1").
+
+    ASCII only: HA rejects "sensor.bps_zone_küche", and the failure stopped
+    every zone's count (#71). "Küche" -> "kuche", "Kök" -> "kok".
+    """
+    import unicodedata
+    text = norm(text).translate(_TRANSLIT)
+    ascii_ = "".join(c for c in unicodedata.normalize("NFKD", text) if c.isascii() and c.isalnum())
+    if ascii_ or not text:
+        return ascii_
+    # Other scripts (Cyrillic, Greek, ...): HA's own transliteration.
+    from homeassistant.util import slugify
+    return re.sub(r"[^a-z0-9]", "", slugify(text)) or "zone"
 
 
 class Home:
@@ -239,19 +255,35 @@ class ZoneCounts:
         self._published = set()
 
     def tick(self, now=None):
+        from .texts import text
         hass = self.home.hass
-        seen = set()
+        # The sensor platform's entities (unique ids, #68); plain states only
+        # when the platform isn't there (tests, or a load that failed).
+        entities = hass.data.get("bps_zone_count_sensors")
+        seen, slugs = set(), []
         for zone in self.home.zones():
             known = self.home.occupants(zone)
             sensors = self.home.presence_sensors(zone)
             unknown = max(0, self.home.sensed_count(zone, now) - len(known)) if sensors else 0
-            eid = f"sensor.bps_zone_{slug(zone)}"
-            seen.add(eid)
-            from .texts import text
-            hass.states.async_set(eid, len(known) + unknown, {
-                "friendly_name": text(hass, "sensor_zone").format(zone), "icon": "mdi:account-group",
-                "unit_of_measurement": text(hass, "people"), "zone": zone,
-                "known": known, "unknown": unknown, "sensors": sensors})
+            key = slug(zone)
+            if not key or key in slugs:
+                continue   # two zones with the same slug: the first one wins
+            slugs.append(key)
+            name = text(hass, "sensor_zone").format(zone)
+            attrs = {"zone": zone, "known": known, "unknown": unknown, "sensors": sensors}
+            try:
+                if entities is not None:
+                    entities.publish(key, len(known) + unknown, name, text(hass, "people"), attrs)
+                    continue
+                eid = f"sensor.bps_zone_{key}"
+                seen.add(eid)
+                hass.states.async_set(eid, len(known) + unknown, {
+                    "friendly_name": name, "icon": "mdi:account-group",
+                    "unit_of_measurement": text(hass, "people"), **attrs})
+            except Exception as e:   # one bad zone must not stop the others (#71)
+                _LOGGER.warning("BPS zone count for %s failed: %s", zone, e)
+        if entities is not None and slugs:   # never empty the registry on a blank layout
+            entities.retire(slugs)
         for eid in self._published - seen:
             hass.states.async_remove(eid)
         self._published = seen

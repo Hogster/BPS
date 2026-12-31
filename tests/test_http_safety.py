@@ -144,23 +144,40 @@ def test_jfif_upload_accepted(tmp_path):
     assert (tmp_path / "attic.jfif").read_bytes() == b"JPEG"
 
 
+def _all_views():
+    """(class, url, requires_auth) for every HTTP view in every module.
+
+    Read from the source rather than imported, so a module the test stubs
+    can't load (config_flow) is still checked.
+    """
+    import ast
+    views = []
+    for path in sorted(bps.Path(bps.__file__).parent.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            attrs = {
+                t.id: st.value.value
+                for st in node.body if isinstance(st, ast.Assign) and isinstance(st.value, ast.Constant)
+                for t in st.targets if isinstance(t, ast.Name)
+            }
+            if isinstance(attrs.get("url"), str):
+                views.append((f"{path.stem}.{node.name}", attrs["url"], attrs.get("requires_auth")))
+    return views
+
+
 def test_all_api_views_require_auth_static_stays_public():
-    # Every /api/bps/* data/mutation view must require auth; the static
-    # /bps/{file} view stays public so the custom panel can load (audit #1).
-    import inspect
-    api_views, static_views = [], []
-    for obj in vars(bps).values():
-        if inspect.isclass(obj) and isinstance(getattr(obj, "url", None), str):
-            if obj.url.startswith("/api/bps/"):
-                api_views.append(obj)
-            elif obj.url.startswith("/bps/"):
-                static_views.append(obj)
-    assert len(api_views) >= 9, [v.__name__ for v in api_views]
-    for v in api_views:
-        assert getattr(v, "requires_auth", None) is True, f"{v.__name__} ({v.url})"
-    assert static_views, "expected the static frontend view"
-    for v in static_views:
-        assert getattr(v, "requires_auth", None) is False, f"{v.__name__} must stay public"
+    # Every view in every module must require auth, except the one static
+    # /bps/{file} view the custom panel loads before it has a token (audit #1).
+    # A new public route must be added here on purpose, never by accident.
+    views = _all_views()
+    assert len(views) >= 20, views
+    assert any(name == "calibration.BPSCalibrationAPI" for name, _, _ in views)
+    public = sorted(name for name, _, auth in views if auth is not True)
+    assert public == ["__init__.BPSFrontendView"], public
+    for name, url, _ in views:
+        if name != "__init__.BPSFrontendView":
+            assert url.startswith("/api/bps/"), f"{name} ({url})"
 
 
 def test_delete_traversal_still_blocked(tmp_path):
